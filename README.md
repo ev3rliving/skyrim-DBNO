@@ -1,6 +1,6 @@
 # Skyrim DBNO - Down But Not Out
 
-**Version 1.0.2** - November 17, 2026
+**Version 1.0.3** - November 26, 2026
 
 A configurable down-but-not-out system, based on Player Self Revive by zfroggyman.
 Survive a hit at low health, enter bleedout, crawl, and hold a button to self-revive.
@@ -16,7 +16,7 @@ See [BUILDING.md](BUILDING.md) for a self-contained Windows source build.
 - Current Menu Framework versions also require [ImGui Icons](https://www.nexusmods.com/skyrimspecialedition/mods/114790).
 - Microsoft Visual C++ v14 Redistributable **x64** compatible with MSVC 14.44 or later.
 
-Install `SkyrimDBNO-1.0.2.zip` with your mod manager. Disable the original
+Install `SkyrimDBNO-1.0.3.zip` with your mod manager. Disable the original
 **Player Self Revive**; it is not a runtime requirement and must not run alongside
 this fork. No ESP/ESL or animation files are included. This mod itself does not
 require behavior generation.
@@ -30,7 +30,7 @@ Use SKSE, Address Library, SkyPrompt and Menu Framework builds that support your
 exact game runtime. Version 1.0.2 passed a user smoke test on 1.6.1170;
 logs confirmed interface validation, hook/menu registration, bleedout entry,
 the downed-death ragdoll request and VCD crawl/restoration without DBNO errors.
-Gameplay rules are unchanged.
+Version 1.0.3 adds Black Book exit cleanup and swimming deferral; its in-game verification is pending.
 
 ## Playing and configuring
 
@@ -69,7 +69,7 @@ to end and defers to death and active killmoves.
 Replace the old DBNO installation and keep only one active `SkyrimDBNO.dll`.
 Back up your customized INI before replacing files; development-version settings
 remain compatible. The optional experimental VCD patch already used with 0.1.6+
-can stay installed with 1.0.2. Its interface is unchanged.
+can stay installed with 1.0.3. Its interface is unchanged.
 
 ## Optional collision mods
 
@@ -121,3 +121,7 @@ DLL is packaged separately and never included in the main DBNO ZIP.
 AI assisted with code changes, debugging, log review, tests, the VCD integration
 and documentation. The maintainer directed the features and performed in-game
 testing. Original authors' credits and license notices are retained.
+
+### Black Books and swimming (1.0.3)
+
+Leaving Apocrypha clears an active DBNO episode and its revive prompt. A surviving threshold hit while swimming is deferred until land, provided health is still at or below the threshold. Healing above it or dying cancels the pending entry. Swimming does not grant DBNO protection. These changes need in-game verification.

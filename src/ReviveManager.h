@@ -43,6 +43,7 @@ namespace ReviveManager
     void CheckStateAfterLoad();
     void EnterBleedout(RE::Actor* a_player);
     bool CanControlAnimation(RE::Actor* actor);
+    bool UpdateEnvironment(RE::Actor* player);
     void KillPlayerNow();
     void DeathReset();
     bool DoesPlayerHaveChosenConsumable();

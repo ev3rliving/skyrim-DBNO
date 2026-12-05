@@ -8,6 +8,25 @@ int main()
     auto check = [&](bool condition, const char* name) {
         if (!condition) { std::fprintf(stderr, "FAIL: %s\n", name); ++failures; }
     };
+    DBNORules::DeferredEntry deferred;
+    deferred.pending = true;
+    check(!deferred.Poll(20, 100, 25, true, false), "swimming defers entry");
+    check(deferred.pending, "water retains qualifying hit");
+    check(!deferred.Poll(20, 100, 25, false, true), "jumping out of water waits for ground");
+    check(deferred.Poll(20, 100, 25, false, false), "land enters without another hit");
+    deferred.Reset();
+    check(!deferred.Poll(20, 100, 25, false, false), "reset discards pending entry");
+    deferred.pending = true;
+    check(!deferred.Poll(26, 100, 25, true, false) && !deferred.pending, "healing cancels pending entry");
+    check(!deferred.Poll(20, 100, 25, false, false), "cancelled entry cannot return without new hit");
+    for (float hp : {0.0f, -100.0f, std::numeric_limits<float>::quiet_NaN()}) {
+        deferred.pending = true;
+        check(!deferred.Poll(hp, 100, 25, false, false) && !deferred.pending, "lethal or invalid health cancels deferred entry");
+    }
+    check(DBNORules::LeftApocrypha(true, false, true), "Black Book exit clears episode");
+    check(!DBNORules::LeftApocrypha(true, true, true), "chapter transition inside Apocrypha retains episode");
+    check(!DBNORules::LeftApocrypha(true, false, false), "unloaded cell is not an exit");
+    check(!DBNORules::LeftApocrypha(false, false, true), "ordinary travel is unaffected");
     using DBNORules::ShouldEnter;
     check(ShouldEnter(100, 25, 100, 25), "exact threshold");
     check(ShouldEnter(100, 1, 100, 25), "surviving massive hit");

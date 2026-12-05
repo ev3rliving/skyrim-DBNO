@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3 — November 26, 2026
+
+- Clear the DBNO state and revive prompt when leaving Apocrypha, including Black Book defeat returns.
+- Defer swimming threshold hits until the player returns to land. Healing above the threshold, death, or loading a save cancels the pending entry. Lethal damage remains lethal.
+- No new settings or VCD patch update required.
+- In-game verification pending for these fixes.
+
 ## 1.0.2 — November 17, 2026
 
 - Audit the existing 1.7 runtime support against Player Self Revive 3.7. Retain

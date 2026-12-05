@@ -4,6 +4,25 @@
 
 namespace DBNORules
 {
+    // A deferred entry is not a downed state: damage and regeneration remain native.
+    struct DeferredEntry
+    {
+        bool pending{ false };
+        void Reset() { pending = false; }
+        bool Poll(float health, float maximum, float threshold, bool swimming, bool airborne)
+        {
+            if (!std::isfinite(health) || !std::isfinite(maximum) || !std::isfinite(threshold) ||
+                health <= 0.0f || maximum <= 0.0f || health > maximum * threshold / 100.0f)
+                pending = false;
+            return pending && !swimming && !airborne;
+        }
+    };
+
+    inline bool LeftApocrypha(bool episodeInApocrypha, bool currentlyInApocrypha, bool cellReady)
+    {
+        return cellReady && episodeInApocrypha && !currentlyInApocrypha;
+    }
+
     inline float FilterHealthRegen(float value, bool enabled, bool downed,
         bool player, bool loading, bool healthRegenValue)
     {

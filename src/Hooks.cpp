@@ -19,6 +19,7 @@ namespace Hooks
 
             static void Update(PlayerCharacter* player, float delta)
             {
+                if (ReviveManager::UpdateEnvironment(player)) healthObserver.Reset();
                 const auto state = ReviveManager::GetState();
                 if (player && !Settings::GetSingleton().disableMod.load() &&
                     !ReviveManager::g_postLoadPending.load() &&
@@ -29,6 +30,7 @@ namespace Hooks
                         DBNORules::DownedHealthRegenDelay(player->GetRegenDelay(ActorValue::kHealth), delta));
                 }
                 original(player, delta);
+                if (ReviveManager::UpdateEnvironment(player)) { healthObserver.Reset(); return; }
                 auto& settings = Settings::GetSingleton();
                 const int currentGeneration = ReviveManager::g_resetVersion.load();
                 if (currentGeneration != generation) {
@@ -181,6 +183,7 @@ namespace Hooks
                 return _Load3D(a_this, a_arg1);
             auto* ret = _Load3D(a_this, a_arg1);
             if (!a_this.IsPlayerRef() || !a_this.Is3DLoaded() || !ReviveManager::CanControlAnimation(&a_this)) return ret;
+            if (ReviveManager::UpdateEnvironment(&a_this)) return ret;
             if (ReviveManager::g_postLoadPending.load()) {
                 auto* idle = ReviveManager::GetBleedoutStop();
                 auto* proc = a_this.GetActorRuntimeData().currentProcess;

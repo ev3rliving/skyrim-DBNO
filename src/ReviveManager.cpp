@@ -42,6 +42,19 @@ namespace ReviveManager
         std::atomic<bool> g_skyPromptShowing{ false };
         std::atomic<bool> g_skyPromptActive{ false };
         bool g_wasFirstPerson{ false };
+        BGSLocation* g_apocryphaLocation{ nullptr };
+        TESWorldSpace* g_apocryphaWorld{ nullptr };
+        bool g_apocryphaEpisode{ false };  // Game-thread only.
+        DBNORules::DeferredEntry g_deferredEntry;
+
+        bool InApocrypha(Actor* player)
+        {
+            if (g_apocryphaWorld && player->GetWorldspace() == g_apocryphaWorld) return true;
+            auto* location = player->GetCurrentLocation();
+            for (int depth = 0; location && depth < 64; ++depth, location = location->parentLoc)
+                if (location == g_apocryphaLocation) return true;
+            return false;
+        }
         std::atomic<bool> g_repairAnimation{ false };
         std::atomic<bool> g_sneakControlsDisabledByUs{ false };
 
@@ -112,6 +125,7 @@ namespace ReviveManager
         void DoSelfRevive()
         {
             if (IsPlayerBeastRace()) return;
+            if (UpdateEnvironment(PlayerCharacter::GetSingleton())) return;
             const bool dbg = Settings::GetSingleton().debug.load();
             auto* plr = PlayerCharacter::GetSingleton();
             if (!CanControlAnimation(plr) ||
@@ -354,6 +368,7 @@ namespace ReviveManager
                         if (g_resetVersion.load() != cv) return;
                         auto st = g_state.load();
                         if (st != State::Downed && st != State::DownedInvuln) return;
+                        if (UpdateEnvironment(PlayerCharacter::GetSingleton())) return;
                         auto& sink = ReviveInputSink::GetSingleton();
                         if (!CanControlAnimation(PlayerCharacter::GetSingleton())) {
                             sink.ResetHold();
@@ -434,6 +449,9 @@ namespace ReviveManager
 
     void DeathReset()
     {
+        g_deferredEntry.Reset();
+        g_apocryphaEpisode = false;
+        g_repairAnimation.store(false);
         RestoreSneakControls();
         const auto oldState = g_state.load();
         if (oldState == State::Downed || oldState == State::DownedInvuln || oldState == State::Reviving) {
@@ -523,6 +541,9 @@ namespace ReviveManager
         SKSE::log::info("[SkyrimDBNO] Bleedout idles: start={}, stop={}",
             g_bleedoutStart.load() != nullptr, g_bleedoutStop.load() != nullptr);
         auto* dh = TESDataHandler::GetSingleton();
+        // Local IDs verified against Dragonborn.esm; LookupForm resolves load order.
+        g_apocryphaLocation = dh->LookupForm<BGSLocation>(0x016E2B, "Dragonborn.esm");
+        g_apocryphaWorld = dh->LookupForm<TESWorldSpace>(0x01C0B2, "Dragonborn.esm");
         g_currentFollowerFaction.store(dh->LookupForm<TESFaction>(0x0005C84E, "Skyrim.esm"));
         g_bloodDebtGlobal.store(dh->LookupForm<TESGlobal>(0x800, "BloodDebt.esp"));
         if (g_bloodDebtGlobal.load())
@@ -742,6 +763,8 @@ namespace ReviveManager
 
     void OnLoadOrNewGame()
     {
+        g_deferredEntry.Reset();
+        g_apocryphaEpisode = false;
         RestoreSneakControls();
         g_deathTransition.store(false);
         if (auto* plr = PlayerCharacter::GetSingleton()) {
@@ -854,16 +877,70 @@ namespace ReviveManager
             actor->IsInKillMove(), g_deathTransition.load(), actor->AsActorValueOwner()->GetActorValue(ActorValue::kHealth));
     }
 
+    bool UpdateEnvironment(Actor* player)
+    {
+        if (!player) return false;
+        const auto state = g_state.load();
+        const bool downed = state == State::Downed || state == State::DownedInvuln;
+        if (!downed && !g_deferredEntry.pending) {
+            g_apocryphaEpisode = false;
+            return false;
+        }
+        auto* cell = player->GetParentCell();
+        const bool ready = cell && cell->cellState == TESObjectCELL::CellState::kAttached && player->Is3DLoaded();
+        const bool apocrypha = ready && InApocrypha(player);
+        if ((downed || g_deferredEntry.pending) && apocrypha) g_apocryphaEpisode = true;
+        if (DBNORules::LeftApocrypha(g_apocryphaEpisode, apocrypha, ready)) {
+            // Black Book defeat teleports a living player: no TESDeathEvent is required.
+            // Stop DBNO's workers before they can reapply the crawl or revive prompt.
+            DeathReset();
+            SkyPromptAPI::RemovePrompt(&g_promptSink, g_skyPromptClientID);
+            if (downed && CanControlAnimation(player)) {
+                if (auto* proc = player->GetActorRuntimeData().currentProcess; proc && g_bleedoutStop.load())
+                    proc->PlayIdle(player, g_bleedoutStop.load(), player);
+                player->SetLifeState(ACTOR_LIFE_STATE::kAlive);
+            }
+            SKSE::log::info("[SkyrimDBNO] Left Apocrypha: cleared bleedout and revive prompt");
+            return true;
+        }
+        if (Settings::GetSingleton().disableMod.load() || player->IsDead() || IsPlayerBeastRace()) {
+            g_deferredEntry.Reset();
+            return false;
+        }
+        if (state != State::Idle || !g_deferredEntry.pending) return false;
+        auto& settings = Settings::GetSingleton();
+        const bool enter = g_deferredEntry.Poll(player->AsActorValueOwner()->GetActorValue(ActorValue::kHealth),
+            player->GetActorValueMax(ActorValue::kHealth), settings.bleedoutThresholdPercent.load(),
+            player->AsActorState()->IsSwimming(), player->IsInMidair());
+        if (!g_deferredEntry.pending) g_apocryphaEpisode = false;
+        if (enter && ready && !g_postLoadPending.load() && CanControlAnimation(player)) {
+            if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) return false;
+            EnterBleedout(player);
+        }
+        return false;
+    }
+
     void EnterBleedout(Actor* player)
     {
         auto& settings = Settings::GetSingleton();
         if (!CanControlAnimation(player) ||
             settings.disableMod.load() || IsPlayerBeastRace() || g_state.load() != State::Idle) return;
         if (!player->IsInCombat() && !settings.allowSelfReviveOutOfCombat.load()) {
+            g_deferredEntry.Reset();
+            g_apocryphaEpisode = false;
             SKSE::log::info("[SkyrimDBNO] Threshold entry skipped: out-of-combat DBNO is disabled");
             return;
         }
 
+        if (player->AsActorState()->IsSwimming() || (g_deferredEntry.pending && player->IsInMidair())) {
+            if (!g_deferredEntry.pending)
+                SKSE::log::info("[SkyrimDBNO] Swimming: deferred bleedout until land");
+            g_deferredEntry.pending = true;
+            g_apocryphaEpisode = InApocrypha(player);
+            return;
+        }
+        g_deferredEntry.Reset();
+        g_apocryphaEpisode = InApocrypha(player);
         const int cv = g_resetVersion.fetch_add(1) + 1;
         ClearDownedSneaking(player);
         // Invalidate any delayed post-revive/swimming cleanup from the previous episode.
@@ -908,6 +985,7 @@ namespace ReviveManager
                     if (g_resetVersion.load() != cv) return;
                     auto* p = PlayerCharacter::GetSingleton();
                     if (!p) return;
+                    if (UpdateEnvironment(p)) return;
                     if (p->IsDead()) { DeathReset(); return; }
                     // Wait for engine death without replaying bleedout or erasing its origin.
                     if (p->AsActorValueOwner()->GetActorValue(ActorValue::kHealth) <= 0.0f) return;
