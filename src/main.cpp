@@ -63,21 +63,24 @@ namespace
         }
 
         if (a_msg->type == SKSE::MessagingInterface::kPreLoadGame) {
+            Hooks::SetHealthMonitoringReady(false);
             ReviveManager::OnLoadOrNewGame();
         }
 
         if (a_msg->type == SKSE::MessagingInterface::kPostLoadGame) {
             ReviveManager::OnPostLoadGame();
+            Hooks::SetHealthMonitoringReady(a_msg->data != nullptr);
         }
         if (a_msg->type == SKSE::MessagingInterface::kNewGame) {
             ReviveManager::OnLoadOrNewGame();
+            Hooks::SetHealthMonitoringReady(true);
         }
     }
 }
 
 SKSEPluginVersion = []() noexcept {
     SKSE::PluginVersionData v{};
-    v.PluginVersion(REL::Version{ 1, 0, 3, 0 });
+    v.PluginVersion(REL::Version{ 1, 0, 6, 0 });
     v.PluginName("SkyrimDBNO");
     v.AuthorName("Skyrim DBNO contributors; based on Player Self Revive");
     v.UsesAddressLibrary();
@@ -92,7 +95,7 @@ SKSE_EXPORT bool SKSEPlugin_Query(const SKSE::QueryInterface* a_skse, SKSE::Plug
 {
     a_info->infoVersion = SKSE::PluginInfo::kVersion;
     a_info->name = Plugin::NAME.data();
-    a_info->version = REL::Version{ 1, 0, 3, 0 }.pack();
+    a_info->version = REL::Version{ 1, 0, 6, 0 }.pack();
     return !a_skse->IsEditor() && a_skse->RuntimeVersion() >= REL::Version{ 1, 5, 97, 0 };
 }
 

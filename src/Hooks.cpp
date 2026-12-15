@@ -4,6 +4,7 @@
 #include "Settings.h"
 #include "DBNORules.h"
 #include "DamageHook.h"
+#include "HookValidation.h"
 
 namespace Hooks
 {
@@ -16,6 +17,56 @@ namespace Hooks
             static inline REL::Relocation<void (*)(PlayerCharacter*, float)> original;
             static inline DBNORules::HealthObserver healthObserver;
             static inline int generation = -1;
+            static inline std::atomic<bool> gameReady{ false };
+            static inline std::atomic<bool> monitorStarted{ false };
+            static inline std::atomic<bool> pollPending{ false };
+
+            static void Observe(PlayerCharacter* player, bool timerPoll)
+            {
+                if (!gameReady.load()) { healthObserver.Reset(); return; }
+                if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) return;
+                if (ReviveManager::UpdateEnvironment(player)) { healthObserver.Reset(); return; }
+                auto& settings = Settings::GetSingleton();
+                const int currentGeneration = ReviveManager::g_resetVersion.load();
+                if (currentGeneration != generation) {
+                    healthObserver.Reset();
+                    generation = currentGeneration;
+                }
+                if (!ReviveManager::CanControlAnimation(player) || !player->Is3DLoaded() ||
+                    settings.disableMod.load() || ReviveManager::g_postLoadPending.load() ||
+                    ReviveManager::GetState() != ReviveManager::State::Idle || DamageHook::IsPostReviveInvuln()) {
+                    healthObserver.Reset();
+                    return;
+                }
+                const float hp = player->AsActorValueOwner()->GetActorValue(ActorValue::kHealth);
+                const float maximum = player->GetActorValueMax(ActorValue::kHealth);
+                const float threshold = settings.bleedoutThresholdPercent.load();
+                if (healthObserver.Sample(hp, maximum, threshold)) {
+                    SKSE::log::info("[SkyrimDBNO] {} observed surviving threshold damage: hp={}, max={}, threshold={}%",
+                        timerPoll ? "Independent health monitor" : "Player update", hp, maximum, threshold);
+                    ReviveManager::EnterBleedout(player);
+                }
+            }
+
+            static void StartMonitor()
+            {
+                if (monitorStarted.exchange(true)) return;
+                // The worker only schedules bounded game-thread tasks. It never reads actors.
+                std::thread([]() {
+                    for (;;) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                        if (!gameReady.load() || pollPending.exchange(true)) continue;
+                        const int queuedGeneration = ReviveManager::g_resetVersion.load();
+                        if (auto* tasks = SKSE::GetTaskInterface()) tasks->AddTask([queuedGeneration]() {
+                            pollPending.store(false);
+                            if (!gameReady.load() || ReviveManager::g_resetVersion.load() != queuedGeneration) return;
+                            Observe(PlayerCharacter::GetSingleton(), true);
+                        });
+                        else pollPending.store(false);
+                    }
+                }).detach();
+                SKSE::log::info("[SkyrimDBNO] Independent 100ms health monitor installed (TFC-compatible)");
+            }
 
             static void Update(PlayerCharacter* player, float delta)
             {
@@ -30,32 +81,7 @@ namespace Hooks
                         DBNORules::DownedHealthRegenDelay(player->GetRegenDelay(ActorValue::kHealth), delta));
                 }
                 original(player, delta);
-                if (ReviveManager::UpdateEnvironment(player)) { healthObserver.Reset(); return; }
-                auto& settings = Settings::GetSingleton();
-                const int currentGeneration = ReviveManager::g_resetVersion.load();
-                if (currentGeneration != generation) {
-                    healthObserver.Reset();
-                    generation = currentGeneration;
-                }
-                if (!ReviveManager::CanControlAnimation(player) || !player->Is3DLoaded() ||
-                    settings.disableMod.load() || ReviveManager::g_postLoadPending.load() ||
-                    ReviveManager::GetState() != ReviveManager::State::Idle ||
-                    DamageHook::IsPostReviveInvuln()) {
-                    healthObserver.Reset();
-                    return;
-                }
-                if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) return;
-                const float hp = player->AsActorValueOwner()->GetActorValue(ActorValue::kHealth);
-                const float maximum = player->GetActorValueMax(ActorValue::kHealth);
-                const float threshold = settings.bleedoutThresholdPercent.load();
-                if (settings.debug.load() && (!healthObserver.valid || hp < healthObserver.previous)) {
-                    SKSE::log::debug("[SkyrimDBNO] Health observer: previous={}, hp={}, max={}, threshold={}%, combat={}",
-                        healthObserver.valid ? healthObserver.previous : hp, hp, maximum, threshold, player->IsInCombat());
-                }
-                if (healthObserver.Sample(hp, maximum, threshold)) {
-                    SKSE::log::info("[SkyrimDBNO] Update observed surviving threshold damage: hp={}, max={}, threshold={}%", hp, maximum, threshold);
-                    ReviveManager::EnterBleedout(player);
-                }
+                Observe(player, false);
             }
         };
 
@@ -69,6 +95,37 @@ namespace Hooks
             auto st = ReviveManager::g_state.load();
             return st == ReviveManager::State::Downed || st == ReviveManager::State::DownedInvuln;
         }
+
+        bool BlockPlayerJump()
+        {
+            auto* player = PlayerCharacter::GetSingleton();
+            return DBNORules::ShouldBlockJump(!Settings::GetSingleton().disableMod.load(),
+                IsPlayerDownedOrInvuln(), player != nullptr, ReviveManager::g_postLoadPending.load(),
+                ReviveManager::CanControlAnimation(player));
+        }
+
+        struct JumpInputHook
+        {
+            static inline REL::Relocation<bool (*)(JumpHandler*, InputEvent*)> original;
+            static bool CanProcess(JumpHandler* handler, InputEvent* event)
+            {
+                // Reject only the player's jump action. Do not swallow the raw key:
+                // free-camera movement and other input handlers still receive it.
+                if (BlockPlayerJump()) return false;
+                return original(handler, event);
+            }
+            static void Install()
+            {
+                REL::Relocation<std::uintptr_t> table{JumpHandler::VTABLE[0]};
+                // CanProcess remains slot 1; later input methods shift on 1.7.
+                if (!DBNOValidation::HookTarget(table.address(), 1)) {
+                    SKSE::log::error("[SkyrimDBNO] Jump input guard unavailable: invalid handler target");
+                    return;
+                }
+                original = table.write_vfunc(1, CanProcess);
+                SKSE::log::info("[SkyrimDBNO] Downed jump input guard installed (including TFC)");
+            }
+        };
 
         struct HealthRegenHook
         {
@@ -143,6 +200,11 @@ namespace Hooks
                 // This interface is a TESObjectREFR base, not the versioned ActorValueOwner base.
                 const bool isPlayer = player && holder == static_cast<Holder*>(player);
                 const char* name = event.c_str();
+                if (isPlayer && BlockPlayerJump() && DBNORules::IsJumpStart(name ? std::string_view(name) : std::string_view{})) {
+                    if (settings.debug.load())
+                        SKSE::log::debug("[SkyrimDBNO] Suppressed jump-start request while downed: {}", name);
+                    return false;
+                }
                 if (DBNORules::ShouldSuppressStagger(!settings.disableMod.load(),
                         settings.ignoreStaggerWhileDowned.load(), IsPlayerDownedOrInvuln() && ReviveManager::CanControlAnimation(player),
                         isPlayer, name ? std::string_view(name) : std::string_view{})) {
@@ -193,15 +255,18 @@ namespace Hooks
                         SKSE::log::debug("[SkyrimDBNO] Load3D: post-load BleedoutStop");
                 }
             } else if (IsPlayerDownedOrInvuln()) {
-                auto* idle = ReviveManager::GetBleedoutStart();
-                auto* proc = a_this.GetActorRuntimeData().currentProcess;
-                if (idle && proc) {
-                    proc->PlayIdle(&a_this, idle, &a_this);
-                }
+                // Use the normal repair loop so 3D reload cannot force crawling mid-fall.
+                ReviveManager::RequestAnimationRepair();
             }
             return ret;
         }
 
+    }
+
+    void SetHealthMonitoringReady(bool ready)
+    {
+        PlayerUpdateHook::gameReady.store(ready);
+        PlayerUpdateHook::healthObserver.Reset();
     }
 
     void Install()
@@ -214,7 +279,9 @@ namespace Hooks
         SKSE::log::info("[SkyrimDBNO] Downed-death ragdoll hook installed; enabled={}",
             Settings::GetSingleton().ragdollOnDeathWhileDowned.load());
         StaggerHook::Install();
+        JumpInputHook::Install();
         HealthRegenHook::Install();
+        PlayerUpdateHook::StartMonitor();
 
 
         SKSE::log::info("[SkyrimDBNO] 3D hook and post-update health observer installed");

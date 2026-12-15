@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <initializer_list>
 #include <string_view>
 
 namespace DBNORules
@@ -44,6 +45,45 @@ namespace DBNORules
     inline bool CanControlAnimation(bool deadOrDying, bool killmove, bool deathTransition, float health)
     {
         return !deadOrDying && !killmove && !deathTransition && std::isfinite(health) && health > 0.0f;
+    }
+
+    enum class LandingAction { None, Wait, Repair };
+    struct LandingRecovery
+    {
+        bool pending{ false };
+        double groundedSince{ -1.0 };
+        void Reset() { pending = false; groundedSince = -1.0; }
+        LandingAction Observe(bool downedAndAlive, bool airborne, double now)
+        {
+            if (!downedAndAlive || !std::isfinite(now)) { Reset(); return LandingAction::None; }
+            if (airborne) { pending = true; groundedSince = -1.0; return LandingAction::Wait; }
+            if (!pending) return LandingAction::None;
+            if (groundedSince < 0.0 || now < groundedSince) groundedSince = now;
+            // Let the landing transition finish before requesting the crawl idle.
+            if (now - groundedSince < 0.25) return LandingAction::Wait;
+            Reset();
+            return LandingAction::Repair;
+        }
+    };
+
+    inline bool ShouldBlockJump(bool enabled, bool downed, bool player, bool loading, bool canAnimate)
+    {
+        return enabled && downed && player && !loading && canAnimate;
+    }
+
+    inline bool IsJumpStart(std::string_view event)
+    {
+        for (const auto name : {std::string_view("jumpstart"), std::string_view("jumpstandingstart"), std::string_view("jumpdirectionalstart")}) {
+            if (event.size() != name.size()) continue;
+            bool match = true;
+            for (std::size_t i = 0; i < name.size(); ++i) {
+                char c = event[i];
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+                if (c != name[i]) { match = false; break; }
+            }
+            if (match) return true;
+        }
+        return false;
     }
 
     inline bool ShouldSuppressStagger(bool enabled, bool option, bool downed, bool player, std::string_view event)

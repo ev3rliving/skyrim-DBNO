@@ -3,6 +3,7 @@
 namespace Hooks
 {
     void Install();
+    void SetHealthMonitoringReady(bool ready);
 
     namespace
     {

@@ -56,6 +56,8 @@ namespace ReviveManager
             return false;
         }
         std::atomic<bool> g_repairAnimation{ false };
+        DBNORules::LandingRecovery g_landingRecovery; // Sampled on the game thread.
+        bool g_waitForLanding{ false };
         std::atomic<bool> g_sneakControlsDisabledByUs{ false };
 
         void RestoreSneakControls()
@@ -449,6 +451,8 @@ namespace ReviveManager
 
     void DeathReset()
     {
+        g_landingRecovery.Reset();
+        g_waitForLanding = false;
         g_deferredEntry.Reset();
         g_apocryphaEpisode = false;
         g_repairAnimation.store(false);
@@ -763,6 +767,8 @@ namespace ReviveManager
 
     void OnLoadOrNewGame()
     {
+        g_landingRecovery.Reset();
+        g_waitForLanding = false;
         g_deferredEntry.Reset();
         g_apocryphaEpisode = false;
         RestoreSneakControls();
@@ -869,6 +875,8 @@ namespace ReviveManager
             SKSE::log::debug("[SkyrimDBNO] OnPostLoadGame: player fully reset");
     }
 
+    void RequestAnimationRepair() { g_repairAnimation.store(true); }
+
     bool CanControlAnimation(Actor* actor)
     {
         if (!actor) return false;
@@ -882,6 +890,15 @@ namespace ReviveManager
         if (!player) return false;
         const auto state = g_state.load();
         const bool downed = state == State::Downed || state == State::DownedInvuln;
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const auto landing = g_landingRecovery.Observe(downed && CanControlAnimation(player) &&
+            !Settings::GetSingleton().disableMod.load() && !g_postLoadPending.load(), player->IsInMidair(), now);
+        g_waitForLanding = landing == DBNORules::LandingAction::Wait;
+        if (g_waitForLanding) g_repairAnimation.store(true);
+        if (landing == DBNORules::LandingAction::Repair) {
+            g_repairAnimation.store(true);
+            SKSE::log::info("[SkyrimDBNO] Landed while downed: restoring bleedout animation");
+        }
         if (!downed && !g_deferredEntry.pending) {
             g_apocryphaEpisode = false;
             return false;
@@ -941,6 +958,8 @@ namespace ReviveManager
         }
         g_deferredEntry.Reset();
         g_apocryphaEpisode = InApocrypha(player);
+        g_landingRecovery.Reset();
+        g_waitForLanding = false;
         const int cv = g_resetVersion.fetch_add(1) + 1;
         ClearDownedSneaking(player);
         // Invalidate any delayed post-revive/swimming cleanup from the previous episode.
@@ -958,7 +977,8 @@ namespace ReviveManager
         player->AddAnimationGraphEventSink(&BleedoutEventHandler::GetSingleton());
         if (auto* camera = PlayerCamera::GetSingleton()) {
             g_wasFirstPerson = camera->IsInFirstPerson();
-            camera->ForceThirdPerson();
+            // TFC has its own camera controls; entering DBNO must not switch it off.
+            if (!camera->IsInFreeCameraMode()) camera->ForceThirdPerson();
         }
         if (auto* controls = ControlMap::GetSingleton()) {
             // Movement is intentionally left enabled, as in the base mod.
@@ -1012,7 +1032,8 @@ namespace ReviveManager
                         g_state.store(State::Downed);
                     }
                     auto* state = p->AsActorState();
-                    if (!p->Is3DLoaded() || p->IsInRagdollState() || (state && state->IsStaggered())) {
+                    if (g_waitForLanding || p->IsInMidair() || !p->Is3DLoaded() || p->IsInRagdollState() ||
+                        (state && (state->IsStaggered() || state->IsSwimming()))) {
                         g_repairAnimation.store(true);
                         return;
                     }

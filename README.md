@@ -1,6 +1,6 @@
 # Skyrim DBNO - Down But Not Out
 
-**Version 1.0.3** - November 26, 2026
+**Version 1.0.6** - December 11, 2026
 
 A configurable down-but-not-out system, based on Player Self Revive by zfroggyman.
 Survive a hit at low health, enter bleedout, crawl, and hold a button to self-revive.
@@ -16,7 +16,7 @@ See [BUILDING.md](BUILDING.md) for a self-contained Windows source build.
 - Current Menu Framework versions also require [ImGui Icons](https://www.nexusmods.com/skyrimspecialedition/mods/114790).
 - Microsoft Visual C++ v14 Redistributable **x64** compatible with MSVC 14.44 or later.
 
-Install `SkyrimDBNO-1.0.3.zip` with your mod manager. Disable the original
+Install `SkyrimDBNO-1.0.6.zip` with your mod manager. Disable the original
 **Player Self Revive**; it is not a runtime requirement and must not run alongside
 this fork. No ESP/ESL or animation files are included. This mod itself does not
 require behavior generation.
@@ -125,3 +125,15 @@ testing. Original authors' credits and license notices are retained.
 ### Black Books and swimming (1.0.3)
 
 Leaving Apocrypha clears an active DBNO episode and its revive prompt. A surviving threshold hit while swimming is deferred until land, provided health is still at or below the threshold. Healing above it or dying cancels the pending entry. Swimming does not grant DBNO protection. These changes need in-game verification.
+
+### Downed jumping and TFC (1.0.4)
+
+Player jump input and jump-start animation requests are rejected while actively downed, independently of TFC and the normal control flags. Raw keys are not consumed globally. Normal jumping resumes after revival. This fix needs in-game verification, including TFC, camera movement and revive/death transitions.
+
+### Falling while downed (1.0.5)
+
+Falling keeps the existing DBNO episode active. After surviving the landing and remaining grounded briefly, the animation repair loop restores crawling. It does not reapply entry protection or change health. Death, revival and load/reset cancel pending landing recovery. The 1.0.5 playtest on 1.6.1170 logged four landing recoveries without DBNO errors.
+
+### Threshold detection in TFC (1.0.6)
+
+An independent game-thread health check runs every approximately 100ms, sharing its baseline with normal player updates. Surviving threshold damage can enter DBNO without exiting TFC. The camera is left in free-camera mode. Paused menus and save loading suspend checks; fatal damage still bypasses DBNO. Time-frozen TFC does not unfreeze animation. Startup was confirmed on 1.6.1170. Threshold entry during TFC still needs in-game confirmation.

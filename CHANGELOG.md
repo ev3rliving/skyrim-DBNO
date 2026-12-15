@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.6 — December 11, 2026
+
+- Detect surviving threshold damage during TFC using an independent 100ms game-thread health monitor.
+- Share the health baseline with player updates to avoid duplicate entry. Suspend monitoring during save loading and paused menus.
+- Keep TFC active when entering bleedout. Retain lethal-damage behavior and all previous fixes.
+- Startup confirmed on 1.6.1170. Threshold entry during TFC still needs in-game confirmation.
+
+## 1.0.5 — December 10, 2026
+
+- Restore the bleedout animation after surviving a fall while downed. Wait for stable ground before replaying the crawl idle.
+- Preserve the existing downed episode, health, revive progress and protection timer. Lethal falls remain lethal.
+- Avoid replaying bleedout in midair during animation repair or 3D reload.
+- Retain 1.0.4 jump/TFC guards and 1.0.3 fixes. The 1.6.1170 playtest logged four landing recoveries without DBNO errors.
+
+## 1.0.4 — December 10, 2026
+
+- Block player jump input and jump-start animation requests while downed, including in TFC.
+- Preserve normal jumping after revival and allow other input handlers to receive the same key.
+- Retain the 1.0.3 Black Book and swimming fixes. Existing VCD patch remains compatible.
+- In-game verification pending.
+
 ## 1.0.3 — November 26, 2026
 
 - Clear the DBNO state and revive prompt when leaving Apocrypha, including Black Book defeat returns.
